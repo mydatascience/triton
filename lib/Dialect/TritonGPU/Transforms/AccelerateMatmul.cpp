@@ -555,7 +555,8 @@ public:
     if (mmaResult.versionMajor == 3) {
       auto eltType = cast<RankedTensorType>(a.getType()).getElementType();
       bool allowTranspose = eltType.isF16() || eltType.isBF16();
-      if (!aFromLoad) {
+      if (!aFromLoad &&
+          !(allowTranspose && isTransposedNarrowLoadUpcast(a))) {
         int bitwidth = getElementTypeOrSelf(a).getIntOrFloatBitWidth();
         a = convertDotOperandForMMA(a, 0, bitwidth, mmaResult.newRetType,
                                     rewriter);

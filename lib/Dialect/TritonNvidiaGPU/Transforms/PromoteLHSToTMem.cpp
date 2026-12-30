@@ -76,7 +76,8 @@ public:
         isDistributedLayoutTMemCompatible(tcGen5MMAOp, srcType, lhsMemDescType);
     Attribute newLayout = srcLayout;
     if (!layoutTmemCompatible) {
-      if (!comesFromLoadOrBlockArg(src) ||
+      if ((!comesFromLoadOrBlockArg(src) &&
+           !isTransposedNarrowLoadUpcast(src)) ||
           triton::tools::getBoolEnv("ALLOW_LHS_TMEM_LAYOUT_CONVERSION")) {
         newLayout = getLHSTMemLayout(tcGen5MMAOp, lhsMemDescType);
       } else {

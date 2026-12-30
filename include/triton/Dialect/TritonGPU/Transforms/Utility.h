@@ -327,6 +327,14 @@ replaceUsesWithLocalLoad(OpBuilder &builder, OpResult old,
 // after converting loads into async loads.
 bool comesFromLoadOrBlockArg(Value v);
 
+// Return true if the value is a small (M <= 64, <= 16 KB) M-contiguous
+// (order[0] == 0, e.g., transposed or column-major) upcast from an 8-bit load
+// to f16/bf16. Keeping such an operand in transposed NVMMA shared memory
+// preserves coalesced vector loads and uses MMA's hardware transpose instead of
+// hoisting a K-contiguous layout into scalar 1-byte SMEM loads, without
+// crossing SMEM occupancy cliffs on larger tiles.
+bool isTransposedNarrowLoadUpcast(Value v);
+
 // For structured control flow ops, returns the values associated with the
 // `resultIdx`th result.
 SmallVector<Value> getTiedArgs(Operation *op, int resultIdx);

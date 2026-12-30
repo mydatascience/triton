@@ -1688,6 +1688,69 @@ bool comesFromLoadOrBlockArg(Value v) {
           isa<LoadOp, DescriptorLoadLikeOpInterface>(v.getDefiningOp()));
 }
 
+bool isTransposedNarrowLoadUpcast(Value v) {
+  // Strip outer layout conversions (e.g., to dot_op) to inspect the producer's
+  // natural layout.
+  while (auto cvtOp = v.getDefiningOp<ttg::ConvertLayoutOp>())
+    v = cvtOp.getSrc();
+
+  auto dstTy = dyn_cast<RankedTensorType>(v.getType());
+  if (!dstTy || dstTy.getRank() != 2)
+    return false;
+  Type dstElemTy = dstTy.getElementType();
+  if (!dstElemTy.isF16() && !dstElemTy.isBF16())
+    return false;
+  auto order = ttg::getOrderForMemory(dstTy);
+  if (order.size() != 2 || order[0] != 0)
+    return false;
+  // NVMMASharedEncodingAttr requires the contiguous dimension to cover at least
+  // a 16-byte shared-memory core.
+  auto shapePerCTA = ttg::getShapePerCTA(dstTy);
+  unsigned elemBitWidth = dstTy.getElementTypeBitWidth();
+  if (shapePerCTA[0] * elemBitWidth < 128)
+    return false;
+  // Cap the extra dequantized SMEM tile to M <= 64 and <= 16 KB so keeping LHS
+  // in SMEM avoids SMEM occupancy cliffs on large tiles (and preserves
+  // Blackwell's full-width 128-row 32x32b TMEM path).
+  constexpr int64_t kMaxTransposedUpcastM = 64;
+  constexpr int64_t kMaxTransposedUpcastSmemBytes = 16384;
+  if (shapePerCTA[0] > kMaxTransposedUpcastM ||
+      shapePerCTA[0] * shapePerCTA[1] * (elemBitWidth / 8) >
+          kMaxTransposedUpcastSmemBytes)
+    return false;
+
+  bool seenNarrowCast = false;
+  while (true) {
+    Operation *def = v.getDefiningOp();
+    if (!def)
+      break;
+    if (auto cvtOp = dyn_cast<ttg::ConvertLayoutOp>(def)) {
+      v = cvtOp.getSrc();
+      continue;
+    }
+    if (auto transOp = dyn_cast<tt::TransOp>(def)) {
+      v = transOp.getSrc();
+      continue;
+    }
+    if (def->hasTrait<OpTrait::MemDescViewTrait>()) {
+      v = def->getOperand(0);
+      continue;
+    }
+    if (isa<arith::SIToFPOp, arith::UIToFPOp, arith::ExtFOp, tt::FpToFpOp>(
+            def)) {
+      Value src = def->getOperand(0);
+      if (getElementTypeOrSelf(src).getIntOrFloatBitWidth() == 8)
+        seenNarrowCast = true;
+      v = src;
+      continue;
+    }
+    break;
+  }
+
+  return seenNarrowCast && v.getDefiningOp() &&
+         isa<LoadOp, DescriptorLoadLikeOpInterface>(v.getDefiningOp());
+}
+
 SmallVector<Value> getTiedArgs(Operation *op, int resultIdx) {
   if (auto forOp = dyn_cast<scf::ForOp>(op)) {
     auto iterArg = forOp.getRegionIterArg(resultIdx);
