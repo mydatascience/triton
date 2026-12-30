@@ -45,5 +45,11 @@ void SimplifyControlFlow::runOnOperation() {
   // This is intended to run before AutoLayouts are resolved, in which case
   // CSEing constants can lead to additional layout conflicts.
   config.enableConstantCSE(false);
+  // Match CanonicalizerPass's default region simplification level. Aggressive
+  // block merging combines identical teardown blocks (such as
+  // `ttg.local_dealloc`) from mutually exclusive branches into a shared block
+  // with memdesc block arguments, causing shared-memory allocation analysis to
+  // treat those branch-local buffers as simultaneously live.
+  config.setRegionSimplificationLevel(GreedySimplifyRegionLevel::Normal);
   (void)applyPatternsGreedily(getOperation(), std::move(patterns), config);
 }
